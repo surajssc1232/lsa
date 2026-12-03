@@ -54,7 +54,7 @@ struct Cli {
     #[arg(short, long, requires = "tree")]
     depth: Option<usize>,
 
-    #[arg(short = 'a', long, requires = "tree")]
+    #[arg(short = 'a', long)]
     all: bool,
 
     #[arg(long, value_name = "THEME")]
@@ -189,6 +189,6 @@ fn main() {
 
     let config = load_config();
     let theme = get_theme_by_name(&config.default_theme).unwrap_or_else(|| get_themes()[0].clone());
-    show_directory_table(&theme, cli.directory.as_deref(), cli.sort.as_ref());
+    show_directory_table(&theme, cli.directory.as_deref(), cli.sort.as_ref(), cli.all);
 }
 

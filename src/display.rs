@@ -164,7 +164,7 @@ pub fn show_help(theme: &Theme) {
         (
             "--all",
             "-a",
-            "Show all files including hidden ones (for tree)",
+            "Show all files including hidden ones",
         ),
         ("--path", "", "Show PATH environment variable directories"),
         (
@@ -265,6 +265,10 @@ pub fn show_help(theme: &Theme) {
         example_color, reset_color
     );
     println!(
+        "  {}lsa -a{}                           # Include hidden files",
+        example_color, reset_color
+    );
+    println!(
         "  {}lsa --tree{}                       # Show tree view",
         example_color, reset_color
     );
@@ -320,7 +324,12 @@ pub fn show_help(theme: &Theme) {
     );
 }
 
-pub fn show_directory_table(theme: &Theme, directory_path: Option<&str>, sort_by: Option<&crate::SortBy>) {
+pub fn show_directory_table(
+    theme: &Theme,
+    directory_path: Option<&str>,
+    sort_by: Option<&crate::SortBy>,
+    show_all: bool,
+) {
     let target_dir = if let Some(path) = directory_path {
         std::path::PathBuf::from(path)
     } else {
@@ -336,6 +345,9 @@ pub fn show_directory_table(theme: &Theme, directory_path: Option<&str>, sort_by
             let path = entry.path();
             let metadata = path.metadata().ok()?;
             let name = path.file_name()?.to_string_lossy().to_string();
+            if !show_all && name.starts_with('.') {
+                return None;
+            }
             let file_type = if path.is_dir() { "Directory" } else { "File" };
              let size = if path.is_dir() {
                  0 // Skip calculating directory sizes for performance
