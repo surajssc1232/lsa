@@ -12,7 +12,7 @@ use crate::icons::get_file_icon;
 use crate::parser::{parse_file, DataValue};
 use crate::themes::Theme;
 use crate::utils::{
-    calculate_directory_sizes, colorize_borders, format_permissions, format_size, format_time,
+    calculate_directory_sizes, colorize_borders, disk_usage, format_permissions, format_size, format_time,
 };
 
 pub fn show_cpu_info(theme: &Theme) {
@@ -351,7 +351,7 @@ pub fn show_directory_table(
                 return None;
             }
             let file_type = if path.is_dir() { "Directory" } else { "File" };
-            let size = if path.is_dir() { 0 } else { metadata.len() };
+            let size = if path.is_dir() { 0 } else { disk_usage(&metadata) };
             let modified = metadata.modified().ok()?;
             Some((path, name, file_type.to_string(), size, modified, metadata))
         })

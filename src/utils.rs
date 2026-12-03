@@ -69,6 +69,19 @@ pub fn format_permissions(_metadata: &std::fs::Metadata) -> String {
     "N/A".to_string()
 }
 
+/// Space actually occupied on disk (like `du`), not the apparent length.
+/// Sparse files (e.g. partially downloaded torrents) report only allocated blocks.
+#[cfg(unix)]
+pub fn disk_usage(md: &std::fs::Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    md.blocks() * 512
+}
+
+#[cfg(not(unix))]
+pub fn disk_usage(md: &std::fs::Metadata) -> u64 {
+    md.len()
+}
+
 /// Compute recursive sizes for many directories at once using a single
 /// multi-threaded walk (via the `ignore` crate). Returns sizes in the same
 /// order as `dirs`. Symlinks are not followed; hidden/ignored files are counted.
@@ -156,7 +169,7 @@ pub fn calculate_directory_sizes(dirs: &[std::path::PathBuf]) -> Vec<u64> {
                     }
                 };
                 last_idx = idx;
-                local.sums[idx] += md.len();
+                local.sums[idx] += disk_usage(&md);
             }
             ignore::WalkState::Continue
         })
