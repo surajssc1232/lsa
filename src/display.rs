@@ -11,7 +11,9 @@ use std::process::Command;
 use crate::icons::get_file_icon;
 use crate::parser::{parse_file, DataValue};
 use crate::themes::Theme;
-use crate::utils::{colorize_borders, format_permissions, format_size, format_time};
+use crate::utils::{
+    calculate_directory_sizes, colorize_borders, format_permissions, format_size, format_time,
+};
 
 pub fn show_cpu_info(theme: &Theme) {
     let output = match Command::new("lscpu").output() {
@@ -349,15 +351,24 @@ pub fn show_directory_table(
                 return None;
             }
             let file_type = if path.is_dir() { "Directory" } else { "File" };
-             let size = if path.is_dir() {
-                 0 // Skip calculating directory sizes for performance
-             } else {
-                 metadata.len()
-             };
+            let size = if path.is_dir() { 0 } else { metadata.len() };
             let modified = metadata.modified().ok()?;
             Some((path, name, file_type.to_string(), size, modified, metadata))
         })
         .collect();
+
+    // Compute all directory sizes in one parallel walk
+    let dir_indices: Vec<usize> = entries_with_meta
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.0.is_dir() && !e.0.is_symlink())
+        .map(|(i, _)| i)
+        .collect();
+    let dir_paths: Vec<_> = dir_indices.iter().map(|&i| entries_with_meta[i].0.clone()).collect();
+    let dir_sizes = calculate_directory_sizes(&dir_paths);
+    for (&i, s) in dir_indices.iter().zip(dir_sizes) {
+        entries_with_meta[i].3 = s;
+    }
 
     // Sort entries based on sort_by parameter
     if let Some(sort_by) = sort_by {
@@ -461,7 +472,7 @@ pub fn show_directory_table(
             })
         };
 
-        let size_cell = Cell::new(if path.is_dir() { "-".to_string() } else { format_size(size) }).fg(if path.is_dir() {
+        let size_cell = Cell::new(format_size(size)).fg(if path.is_dir() {
             Color::Rgb {
                 r: theme.dir_size.0,
                 g: theme.dir_size.1,

@@ -69,6 +69,101 @@ pub fn format_permissions(_metadata: &std::fs::Metadata) -> String {
     "N/A".to_string()
 }
 
+/// Compute recursive sizes for many directories at once using a single
+/// multi-threaded walk (via the `ignore` crate). Returns sizes in the same
+/// order as `dirs`. Symlinks are not followed; hidden/ignored files are counted.
+pub fn calculate_directory_sizes(dirs: &[std::path::PathBuf]) -> Vec<u64> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    if dirs.is_empty() {
+        return Vec::new();
+    }
+
+    let totals: Arc<Vec<AtomicU64>> = Arc::new(dirs.iter().map(|_| AtomicU64::new(0)).collect());
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16);
+
+    // Walk each top-level dir with its own parallel walker, sharing the thread budget.
+    let mut builder = ignore::WalkBuilder::new(&dirs[0]);
+    for d in &dirs[1..] {
+        builder.add(d);
+    }
+    builder
+        .standard_filters(false)
+        .follow_links(false)
+        .same_file_system(false)
+        .threads(threads);
+
+    let roots: Arc<Vec<std::path::PathBuf>> = Arc::new(dirs.to_vec());
+    // Hardlinked files (nlink > 1) are only counted once, like `du`.
+    let seen_links: Arc<std::sync::Mutex<std::collections::HashSet<(u64, u64)>>> =
+        Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+
+    // Per-thread accumulator, flushed into the shared totals on drop.
+    struct Local {
+        sums: Vec<u64>,
+        totals: Arc<Vec<AtomicU64>>,
+    }
+    impl Drop for Local {
+        fn drop(&mut self) {
+            for (i, s) in self.sums.iter().enumerate() {
+                if *s != 0 {
+                    self.totals[i].fetch_add(*s, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    builder.build_parallel().run(|| {
+        let mut local = Local {
+            sums: vec![0; roots.len()],
+            totals: Arc::clone(&totals),
+        };
+        let roots = Arc::clone(&roots);
+        #[allow(unused_variables)]
+        let seen_links = Arc::clone(&seen_links);
+        let mut last_idx = 0usize;
+        Box::new(move |res| {
+            let entry = match res {
+                Ok(e) => e,
+                Err(_) => return ignore::WalkState::Continue,
+            };
+            if entry.depth() == 0 {
+                return ignore::WalkState::Continue;
+            }
+            let is_file = entry.file_type().map(|t| t.is_file()).unwrap_or(false);
+            if !is_file {
+                return ignore::WalkState::Continue;
+            }
+            if let Ok(md) = entry.metadata() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if md.nlink() > 1
+                        && !seen_links.lock().unwrap().insert((md.dev(), md.ino()))
+                    {
+                        return ignore::WalkState::Continue;
+                    }
+                }
+                let p = entry.path();
+                // Find which root this entry belongs to (cache last match).
+                let idx = if p.starts_with(&roots[last_idx]) {
+                    last_idx
+                } else {
+                    match roots.iter().position(|r| p.starts_with(r)) {
+                        Some(i) => i,
+                        None => return ignore::WalkState::Continue,
+                    }
+                };
+                last_idx = idx;
+                local.sums[idx] += md.len();
+            }
+            ignore::WalkState::Continue
+        })
+    });
+
+    totals.iter().map(|a| a.load(Ordering::Relaxed)).collect()
+}
 
 pub fn colorize_borders(table_str: &str, theme: &crate::themes::Theme) -> String {
     let border_color = format!(
